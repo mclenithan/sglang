@@ -1,6 +1,8 @@
 import torch
+from sgl_kernel_npu.operators import data_move as npu_data_move_ops
 
 cmo_stream = None
+share_stream = None
 
 
 def get_cmo_stream():
@@ -24,7 +26,13 @@ def prepare_weight_cache(handle, cache, PREFETCH_MAX_SIZE=1000000000):
     This affects the time spent in prefetch:
         time ≈ PREFETCH_MAX_SIZE / system_bandwidth
     """
-    import torch_npu
+    if cache is None:
+        return
+
+    from sglang.srt.hardware_backend.npu.utils import is_npu_op_supported
+
+    if not is_npu_op_supported(npu_data_move_ops.prefetch):
+        return
 
     stream = get_cmo_stream()
     if stream is None:
@@ -34,13 +42,13 @@ def prepare_weight_cache(handle, cache, PREFETCH_MAX_SIZE=1000000000):
     with torch.npu.stream(stream):
         if isinstance(cache, list):
             for weight in cache:
-                torch_npu.npu_prefetch(
+                npu_data_move_ops.prefetch(
                     weight,
                     handle,
                     PREFETCH_MAX_SIZE,
                 )
         else:
-            torch_npu.npu_prefetch(
+            npu_data_move_ops.prefetch(
                 cache,
                 handle,
                 PREFETCH_MAX_SIZE,
@@ -52,3 +60,31 @@ def wait_cmo_stream():
     if stream is not None:
         cur_stream = torch.npu.current_stream()
         cur_stream.wait_stream(stream)
+
+
+def get_share_stream():
+    global share_stream
+    return share_stream
+
+
+def set_share_stream(stream):
+    global share_stream
+    share_stream = stream
+
+
+def wait_share_stream():
+    stream = get_share_stream()
+    if stream is not None:
+        cur_stream = torch.npu.current_stream()
+        cur_stream.wait_stream(stream)
+
+
+def shared_expert_on_independent_stream(hidden_states, forward_func):
+    stream = get_share_stream()
+    if stream is None:
+        stream = torch.npu.Stream()
+        set_share_stream(stream)
+    stream.wait_stream(torch.npu.current_stream())
+    with torch.npu.stream(stream):
+        shared_output = forward_func(hidden_states)
+        return shared_output

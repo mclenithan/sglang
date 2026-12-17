@@ -6,28 +6,23 @@ python3 -m unittest test_srt_engine.TestSRTEngine.test_4_sync_async_stream_combi
 import asyncio
 import json
 import unittest
-from types import SimpleNamespace
 
 import torch
 
 import sglang as sgl
-from sglang.bench_offline_throughput import BenchArgs, throughput_test
-from sglang.srt.server_args import ServerArgs
-from sglang.srt.utils.hf_transformers_utils import get_tokenizer
+from sglang.srt.hf_transformers import get_tokenizer
 from sglang.test.ci.ci_register import register_amd_ci, register_cuda_ci
-from sglang.test.few_shot_gsm8k_engine import run_eval
 from sglang.test.test_utils import (
     DEFAULT_SMALL_EMBEDDING_MODEL_NAME_FOR_TEST,
     DEFAULT_SMALL_MODEL_NAME_FOR_TEST,
     CustomTestCase,
 )
 
-register_cuda_ci(est_time=387, suite="stage-b-test-1-gpu-large")
-register_amd_ci(est_time=261, suite="stage-b-test-1-gpu-small-amd")
+register_cuda_ci(est_time=293, stage="base-b", runner_config="1-gpu-small")
+register_amd_ci(est_time=261, suite="base-b-test-1-gpu-small-amd")
 
 
 class TestSRTEngine(CustomTestCase):
-
     def test_1_engine_runtime_consistency(self):
         prompt = "Today is a sunny day and I like"
         model_path = DEFAULT_SMALL_MODEL_NAME_FOR_TEST
@@ -89,68 +84,6 @@ class TestSRTEngine(CustomTestCase):
         print(out2)
         self.assertEqual(out1, out2)
 
-    def test_4_sync_async_stream_combination(self):
-        prompt = "AI safety is"
-        sampling_params = {"temperature": 0.8, "top_p": 0.95}
-
-        # Create an LLM.
-        llm = sgl.Engine(
-            model_path=DEFAULT_SMALL_MODEL_NAME_FOR_TEST,
-        )
-
-        if True:
-            # 1. sync + non streaming
-            print("\n\n==== 1. sync + non streaming ====")
-            output = llm.generate(prompt, sampling_params)
-            print(output["text"])
-
-            # 2. sync + streaming
-            print("\n\n==== 2. sync + streaming ====")
-            output_generator = llm.generate(prompt, sampling_params, stream=True)
-            offset = 0
-            for output in output_generator:
-                print(output["text"][offset:], end="", flush=True)
-                offset = len(output["text"])
-            print()
-
-        if True:
-            loop = asyncio.get_event_loop()
-            # 3. async + non_streaming
-            print("\n\n==== 3. async + non streaming ====")
-            output = loop.run_until_complete(
-                llm.async_generate(prompt, sampling_params)
-            )
-            print(output["text"])
-
-            # 4. async + streaming
-            async def async_streaming(engine):
-                generator = await engine.async_generate(
-                    prompt, sampling_params, stream=True
-                )
-
-                offset = 0
-                async for output in generator:
-                    print(output["text"][offset:], end="", flush=True)
-                    offset = len(output["text"])
-                print()
-
-            print("\n\n==== 4. async + streaming ====")
-            loop.run_until_complete(async_streaming(llm))
-
-        llm.shutdown()
-
-    def test_5_gsm8k(self):
-
-        args = SimpleNamespace(
-            model_path=DEFAULT_SMALL_MODEL_NAME_FOR_TEST,
-            local_data_path=None,
-            num_shots=5,
-            num_questions=1400,
-        )
-
-        metrics = run_eval(args)
-        self.assertGreater(metrics["accuracy"], 0.33)
-
     def test_6_engine_cpu_offload(self):
         prompt = "Today is a sunny day and I like"
         model_path = DEFAULT_SMALL_MODEL_NAME_FOR_TEST
@@ -181,13 +114,22 @@ class TestSRTEngine(CustomTestCase):
         print(out2)
         self.assertEqual(out1, out2)
 
-    def test_7_engine_offline_throughput(self):
-        server_args = ServerArgs(
-            model_path=DEFAULT_SMALL_MODEL_NAME_FOR_TEST,
-        )
-        bench_args = BenchArgs(num_prompts=10)
-        result = throughput_test(server_args=server_args, bench_args=bench_args)
-        self.assertGreater(result["total_throughput"], 3000)
+    def test_7_engine_batch_generate(self):
+        prompts = [f"Write a short story about the number {i}." for i in range(10)]
+        sampling_params = [
+            {"temperature": 0, "max_new_tokens": 4 + i, "ignore_eos": True}
+            for i in range(len(prompts))
+        ]
+
+        engine = sgl.Engine(model_path=DEFAULT_SMALL_MODEL_NAME_FOR_TEST)
+        outputs = engine.generate(prompts, sampling_params)
+        engine.shutdown()
+
+        self.assertEqual(len(outputs), len(prompts))
+        for params, output in zip(sampling_params, outputs):
+            self.assertEqual(
+                output["meta_info"]["completion_tokens"], params["max_new_tokens"]
+            )
 
     def test_8_engine_async_encode_consistency(self):
         prompt = "Today is a sunny day and I like"

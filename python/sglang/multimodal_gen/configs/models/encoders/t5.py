@@ -1,25 +1,17 @@
 # Copied and adapted from: https://github.com/hao-ai-lab/FastVideo
 
 # SPDX-License-Identifier: Apache-2.0
-import argparse
 from dataclasses import dataclass, field
 
 from sglang.multimodal_gen.configs.models.encoders.base import (
     TextEncoderArchConfig,
     TextEncoderConfig,
 )
-
-
-def _is_transformer_layer(n: str, m) -> bool:
-    return "block" in n and str.isdigit(n.split(".")[-1])
-
-
-def _is_embeddings(n: str, m) -> bool:
-    return n.endswith("shared")
-
-
-def _is_final_layernorm(n: str, m) -> bool:
-    return n.endswith("final_layer_norm")
+from sglang.multimodal_gen.configs.models.fsdp import (
+    is_final_layer_norm,
+    is_shared,
+    is_t5_block,
+)
 
 
 @dataclass
@@ -35,6 +27,9 @@ class T5ArchConfig(TextEncoderArchConfig):
     relative_attention_max_distance: int = 128
     dropout_rate: float = 0.1
     layer_norm_epsilon: float = 1e-6
+    # Plain-PyTorch T5 LayerNorm (the HF / Wan reference math: fp32 statistics, cast
+    # to the weight dtype, then scale) instead of sglang's RMSNorm kernel.
+    reference_layer_norm: bool = False
     initializer_factor: float = 1.0
     feed_forward_proj: str = "relu"
     dense_act_fn: str = ""
@@ -55,9 +50,9 @@ class T5ArchConfig(TextEncoderArchConfig):
     )
     _fsdp_shard_conditions: list = field(
         default_factory=lambda: [
-            _is_transformer_layer,
-            _is_embeddings,
-            _is_final_layernorm,
+            is_t5_block,
+            is_shared,
+            is_final_layer_norm,
         ]
     )
 
@@ -85,13 +80,3 @@ class T5Config(TextEncoderConfig):
     arch_config: TextEncoderArchConfig = field(default_factory=T5ArchConfig)
 
     prefix: str = "t5"
-    # Use the SP Group of the transformer as the TP Group of T5.
-    parallel_folding: bool = False
-    # "sp" or "ulysses" or "ring"
-    parallel_folding_mode: str = "sp"
-
-    @staticmethod
-    def add_cli_args(
-        parser: argparse.ArgumentParser, prefix: str = "t5-config"
-    ) -> argparse.ArgumentParser:
-        return parser

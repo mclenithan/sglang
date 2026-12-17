@@ -1,0 +1,276 @@
+export const SpecBundleDeployment = () => {
+  // Config options based on SpecBundleConfigGenerator - matching original structure exactly
+  const baseConfig = {
+    options: {
+      mode: {
+        name: 'mode',
+        title: 'Launch Mode',
+        renderType: 'radio',
+        items: [
+          { id: 'with-server', label: 'With Server', subtitle: 'Launch SGLang server & Benchmark concurrently', default: true },
+          { id: 'without-server', label: 'Without Server', subtitle: 'Connect to an existing server (--skip-launch-server)', default: false }
+        ]
+      },
+      common: {
+        name: 'common',
+        title: 'Common Configuration',
+        renderType: 'inputs',
+        items: [
+          { id: 'modelPath', label: 'Model Path', type: 'text', placeholder: 'e.g., meta-llama/Llama-3.1-8B-Instruct', default: 'meta-llama/Llama-3.1-8B-Instruct', description: 'Path to the target model.' },
+          { id: 'port', label: 'Port', type: 'number', default: 30000, description: 'Port to launch/connect the SGLang server.' },
+          { id: 'configList', label: 'Config List', type: 'text', default: '1,3,1,4', description: 'Format: <batch-size>,<num-steps>,<topk>,<num-draft-tokens>' },
+          { id: 'benchmarkList', label: 'Benchmark List', type: 'textarea', default: 'mtbench:5 ceval:5:accountant', description: 'Format: <benchmark-name>:<num-prompts>:<subset>. Supported: aime, ceval, financeqa, gpqa, gsm8k, humaneval, livecodebench, math500, mmlu, mmstar, mtbench, simpleqa' }
+        ]
+      },
+      server: {
+        name: 'server',
+        title: 'Server Configuration',
+        renderType: 'inputs',
+        requiredMode: 'with-server',
+        items: [
+          { id: 'draftModelPath', label: 'Draft Model Path', type: 'text', placeholder: 'Path to draft model', default: '', description: 'Path to the speculative draft model.' },
+          { id: 'tpSize', label: 'TP Size', type: 'number', default: 1, description: 'Number of GPUs for Tensor Parallelism.' },
+          { id: 'memFraction', label: 'Memory Fraction Static', type: 'number', step: '0.1', default: 0.9, description: 'The memory fraction for the static memory.' },
+          { id: 'attentionBackend', label: 'Attention Backend', type: 'text', default: '', description: 'The attention backend used in sglang' },
+          { id: 'trustRemoteCode', label: 'Trust Remote Code', type: 'checkbox', default: true, description: 'Whether to trust remote code.' }
+        ]
+      }
+    }
+  };
+
+  // Initialize state - matching original logic
+  const getInitialState = () => {
+    const initialState = {};
+    Object.values(baseConfig.options).forEach(option => {
+      if (option.renderType === 'radio') {
+        const defaultItem = option.items.find(item => item.default);
+        initialState[option.name] = defaultItem ? defaultItem.id : option.items[0].id;
+      } else if (option.renderType === 'inputs') {
+        option.items.forEach(item => {
+          initialState[item.id] = item.default;
+        });
+      }
+    });
+    return initialState;
+  };
+
+  const [values, setValues] = useState(getInitialState);
+  const [isDark, setIsDark] = useState(false);
+
+  // Detect dark mode
+  useEffect(() => {
+    const checkDarkMode = () => {
+      const html = document.documentElement;
+      const isDarkMode = html.classList.contains('dark') ||
+                         html.getAttribute('data-theme') === 'dark' ||
+                         html.style.colorScheme === 'dark';
+      setIsDark(isDarkMode);
+    };
+    checkDarkMode();
+    const observer = new MutationObserver(checkDarkMode);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+    return () => observer.disconnect();
+  }, []);
+
+  // Get display options based on current mode
+  const getDisplayOptions = () => {
+    const options = {};
+    const currentMode = values.mode;
+    Object.entries(baseConfig.options).forEach(([key, option]) => {
+      if (option.requiredMode && option.requiredMode !== currentMode) {
+        return;
+      }
+      options[key] = option;
+    });
+    return options;
+  };
+
+  const handleRadioChange = (optionName, itemId) => {
+    setValues(prev => ({ ...prev, [optionName]: itemId }));
+  };
+
+  const handleInputChange = (itemId, value) => {
+    setValues(prev => ({ ...prev, [itemId]: value }));
+  };
+
+  const handleCheckboxChange = (itemId, checked) => {
+    setValues(prev => ({ ...prev, [itemId]: checked }));
+  };
+
+  // Generate command - matching original logic
+  const generateCommand = () => {
+    const { mode, modelPath, port, configList, benchmarkList, draftModelPath, tpSize, memFraction, attentionBackend, trustRemoteCode } = values;
+
+    let cmd = 'python bench_eagle3.py';
+    if (modelPath) cmd += ` \\\n  --model-path ${modelPath}`;
+    if (port) cmd += ` \\\n  --port ${port}`;
+    if (configList) cmd += ` \\\n  --config-list ${configList}`;
+    if (benchmarkList) cmd += ` \\\n  --benchmark-list ${benchmarkList.replace(/\n/g, ' ')}`;
+
+    if (mode === 'without-server') {
+      cmd += ' \\\n  --skip-launch-server';
+    } else {
+      if (draftModelPath) cmd += ` \\\n  --speculative-draft-model-path ${draftModelPath}`;
+      if (tpSize) cmd += ` \\\n  --tp-size ${tpSize}`;
+      if (memFraction) cmd += ` \\\n  --mem-fraction-static ${memFraction}`;
+      if (attentionBackend) cmd += ` \\\n  --attention-backend ${attentionBackend}`;
+      if (trustRemoteCode) cmd += ` \\\n  --trust-remote-code`;
+    }
+
+    return cmd;
+  };
+
+  // Styles
+  const borderCol = isDark ? '#323232' : '#e5e5e5';
+  const containerStyle = { maxWidth: '900px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '8px' };
+  const sectionCardStyle = { border: `1px solid ${borderCol}`, borderRadius: '8px', background: isDark ? '#242424' : '#ffffff', overflow: 'hidden' };
+  const sectionHeadingStyle = {
+    padding: '7px 12px',
+    borderBottom: `1px solid ${borderCol}`,
+    background: isDark ? '#1e1e20' : '#fafafa',
+    fontSize: '11px',
+    fontWeight: 600,
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    color: isDark ? '#a1a1a1' : '#6b6b6b',
+  };
+  const cardStyle = { padding: '10px 12px', display: 'flex', alignItems: 'flex-start', gap: '12px' };
+  const rowDividerStyle = { borderTop: `1px solid ${isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'}` };
+  const standaloneCardStyle = { ...cardStyle, border: `1px solid ${borderCol}`, borderRadius: '8px', background: isDark ? '#242424' : '#ffffff' };
+  const titleStyle = { fontSize: '12.5px', fontWeight: '600', minWidth: '148px', flexShrink: 0, color: isDark ? '#ededed' : '#171717', paddingTop: '5px', lineHeight: '1.35' };
+  const contentStyle = { flex: 1, minWidth: 0 };
+  const itemsStyle = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '6px', alignItems: 'stretch' };
+  const labelBaseStyle = { padding: '6px 10px', border: `1px solid ${isDark ? '#3f3f3f' : '#d4d4d4'}`, borderRadius: '6px', cursor: 'pointer', display: 'inline-flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', fontWeight: '500', fontSize: '12.5px', userSelect: 'none', minWidth: '45px', textAlign: 'center', background: isDark ? '#181818' : '#ffffff', color: isDark ? '#ededed' : '#171717' };
+  const checkedStyle = { background: '#C54E36', color: 'white', borderColor: '#C54E36' };
+  const subtitleStyle = { display: 'block', fontSize: '10.5px', marginTop: '1px', lineHeight: '1.25', opacity: 1 };
+  // Keep compact parenthetical groups like "(--skip-launch-server)" intact so
+  // they drop cleanly onto a new line instead of breaking mid-flag at hyphens.
+  const renderAutoParenthetical = (text) => {
+    if (typeof text !== 'string') return text;
+    const parts = text.split(/(\([^)]{1,28}\))/g);
+    if (parts.length === 1) return text;
+    return parts.map((part, i) =>
+      part.startsWith('(') && part.endsWith(')')
+        ? <span key={i} style={{ display: 'inline-block', whiteSpace: 'nowrap', maxWidth: '100%' }}>{part}</span>
+        : part
+    );
+  };
+  const inputLabelStyle = { fontSize: '12.5px', fontWeight: '500', minWidth: '148px', flexShrink: 0, color: isDark ? '#ededed' : '#171717', paddingTop: '8px', lineHeight: '1.35', cursor: 'pointer' };
+  const inputContentStyle = { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' };
+  const inputStyle = { padding: '8px 10px', border: `1px solid ${isDark ? '#3f3f3f' : '#d4d4d4'}`, borderRadius: '6px', fontSize: '13px', background: isDark ? '#181818' : '#ffffff', color: isDark ? '#ededed' : '#171717', width: '100%', boxSizing: 'border-box' };
+  const textareaStyle = { ...inputStyle, minHeight: '64px', resize: 'vertical' };
+  const descStyle = { color: isDark ? '#a1a1a1' : '#6b6b6b', marginTop: '4px', fontSize: '11px', lineHeight: '1.45' };
+  const commandDisplayStyle = { flex: 1, minWidth: 0, padding: '12px 14px', background: isDark ? '#141415' : '#f5f5f5', borderRadius: '6px', fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace", fontSize: '12px', lineHeight: '1.5', color: isDark ? '#ededed' : '#171717', whiteSpace: 'pre-wrap', overflowX: 'auto', margin: 0, border: `1px solid ${borderCol}` };
+
+  const displayOptions = getDisplayOptions();
+  const commonItems = (displayOptions.common && displayOptions.common.items) || [];
+  const modelConnItems = commonItems.filter((it) => it.id === 'modelPath' || it.id === 'port');
+  const benchItems = commonItems.filter((it) => it.id === 'configList' || it.id === 'benchmarkList');
+  const serverItems = (displayOptions.server && displayOptions.server.items) || [];
+
+  const renderFieldRow = (item, idx) => {
+    const inputId = `sg-sb-${item.id}`;
+    return (
+      <div
+        key={item.id}
+        style={{ ...cardStyle, ...(idx > 0 ? rowDividerStyle : {}) }}
+        className="sg-specbundle-card"
+      >
+        <label
+          htmlFor={inputId}
+          style={{ ...inputLabelStyle, ...(item.type === 'checkbox' ? { paddingTop: '6.5px' } : {}) }}
+          className="sg-specbundle-label"
+        >
+          {item.label}
+        </label>
+        <div style={inputContentStyle}>
+          {item.type === 'textarea' ? (
+            <textarea
+              id={inputId}
+              className="sg-command-input"
+              value={values[item.id]}
+              onChange={(e) => handleInputChange(item.id, e.target.value)}
+              style={textareaStyle}
+            />
+          ) : item.type === 'checkbox' ? (
+            <label
+              htmlFor={inputId}
+              style={{ display: 'inline-flex', alignItems: 'center', cursor: 'pointer', gap: '8px', padding: '5px 0' }}
+            >
+              <input
+                id={inputId}
+                type="checkbox"
+                checked={values[item.id]}
+                onChange={(e) => handleCheckboxChange(item.id, e.target.checked)}
+                style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+              />
+              <span style={{ fontSize: '13px', lineHeight: '1.2', color: isDark ? '#ededed' : '#171717', transform: 'translateY(1px)' }}>
+                Enable {item.label}
+              </span>
+            </label>
+          ) : (
+            <input
+              id={inputId}
+              className="sg-command-input"
+              type={item.type}
+              value={values[item.id]}
+              placeholder={item.placeholder}
+              step={item.step}
+              onChange={(e) => handleInputChange(item.id, e.target.value)}
+              style={inputStyle}
+            />
+          )}
+          {item.description && <small style={descStyle}>{item.description}</small>}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div style={containerStyle} className="not-prose sg-command-visualizer sg-specbundle">
+      {displayOptions.mode && (
+        <div style={standaloneCardStyle} className="sg-specbundle-card">
+          <div style={titleStyle} className="sg-specbundle-label">{displayOptions.mode.title}</div>
+          <div style={{ ...contentStyle, ...itemsStyle }}>
+            {displayOptions.mode.items.map(item => {
+              const isChecked = values[displayOptions.mode.name] === item.id;
+              return (
+                <label key={item.id} style={{ ...labelBaseStyle, ...(isChecked ? checkedStyle : {}) }}>
+                  <input type="radio" name={displayOptions.mode.name} value={item.id} checked={isChecked} onChange={() => handleRadioChange(displayOptions.mode.name, item.id)} style={{ display: 'none' }} />
+                  {item.label}
+                  {item.subtitle && <small style={{ ...subtitleStyle, color: isChecked ? '#ffffff' : 'inherit' }}>{renderAutoParenthetical(item.subtitle)}</small>}
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {modelConnItems.length > 0 && (
+        <div style={sectionCardStyle}>
+          <div style={sectionHeadingStyle}>Model &amp; Connection</div>
+          {modelConnItems.map(renderFieldRow)}
+        </div>
+      )}
+
+      {benchItems.length > 0 && (
+        <div style={sectionCardStyle}>
+          <div style={sectionHeadingStyle}>Benchmark</div>
+          {benchItems.map(renderFieldRow)}
+        </div>
+      )}
+
+      {serverItems.length > 0 && (
+        <div style={sectionCardStyle}>
+          <div style={sectionHeadingStyle}>Server Options</div>
+          {serverItems.map(renderFieldRow)}
+        </div>
+      )}
+
+      <div style={standaloneCardStyle} className="sg-specbundle-card">
+        <div style={titleStyle} className="sg-specbundle-label">Generated Command</div>
+        <pre style={commandDisplayStyle}>{generateCommand()}</pre>
+      </div>
+    </div>
+  );
+};
